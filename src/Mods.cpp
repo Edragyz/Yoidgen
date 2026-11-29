@@ -17,6 +17,8 @@
 #include "mods/Scene.hpp"
 #include "mods/ScriptRunner.hpp"
 #include "mods/VR.hpp"
+#include "mods/YoidgenProbe.hpp"
+#include "mods/YoidgenWarp.hpp"
 #include "mods/LooseFileLoader.hpp"
 #include "mods/FaultyFileDetector.hpp"
 #include "mods/vr/games/RE8VR.hpp"
@@ -57,6 +59,8 @@ Mods::Mods() {
     // All games!!!!
     m_mods.emplace_back(std::make_unique<Camera>());
     m_mods.emplace_back(Graphics::get());
+    m_mods.emplace_back(YoidgenProbe::get());   // Yoidgen: read-only renderer probe
+    m_mods.emplace_back(YoidgenWarp::get());    // Yoidgen: frame recompose / warp
 
     {
         const auto& gi = sdk::GameIdentity::get();

@@ -2,6 +2,8 @@
 
 #include <iostream>
 #include <functional>
+#include <atomic>
+#include <string>
 
 #pragma comment(lib, "d3d12.lib")
 #pragma comment(lib, "dxgi")
@@ -98,6 +100,44 @@ public:
         m_ignore_next_present = true;
     }
 
+    // Yoidgen: the game's Present arguments, and a way to present extra (generated) frames on the same
+    // swapchain without going through the hook again. Call only from the present thread (e.g. on_post_present).
+    UINT get_last_sync_interval() const { return m_last_sync_interval; }
+    UINT get_last_present_flags() const { return m_last_present_flags; }
+    HRESULT present_original(UINT sync_interval, UINT flags);
+
+    // Yoidgen present thread: the game renders into proxy back buffers and another thread presents them.
+    // All methods are called with the game's swapchain (the hooked instance) only.
+    struct SwapRedirect {
+        virtual ~SwapRedirect() = default;
+        // the game's Present, after REFramework drew; return true when the frame is taken over (not presented here)
+        virtual bool on_game_present(D3D12Hook& hook, UINT sync_interval, UINT flags) = 0;
+        virtual bool get_buffer(UINT index, REFIID riid, void** out, HRESULT& hr) = 0;   // true: handled
+        virtual bool get_index(UINT& index) = 0;                                       // true: handled
+        virtual void before_resize() = 0;
+        virtual void after_resize(HRESULT hr) = 0;
+        // a new swapchain (DLSS-G toggled): take its buffers now (the game fetches them right after; nullptr: failed)
+        virtual void after_create(IDXGISwapChain* sc) {}
+        // DLSS-G's present path is about to queue its GPU wait for the game's frame on the swapchain's queue
+        // (everything queued after that waits for the frame's rendering): last chance to get our own work in first
+        virtual void before_sl_present() {}
+    };
+    // static: REFramework replaces the D3D12Hook object whenever the game creates a swapchain (DLSS-G toggled)
+    void set_swap_redirect(SwapRedirect* r) { s_swap_redirect = r; }
+    SwapRedirect* swap_redirect() const { return s_swap_redirect.load(); }
+    // the swapchain's own buffers and index, bypassing the redirect
+    HRESULT get_buffer_original(UINT index, REFIID riid, void** out);
+    UINT get_index_original();
+    static void yg_queue_log(int calls, const char* note);   // log the next calls on the swapchain's queue
+    static void yg_queue_note(const char* what);
+    // experiment: from from_s to until_s (QPC seconds), the game's queues wait on the GPU for f >= value before new work
+    static void yg_gpu_hold(ID3D12Fence* f, uint64_t value, double from_s, double until_s);   // f == nullptr: off
+    static uint64_t yg_gpu_hold_count();   // game submissions held so far              // a line of our own in that log (while it runs)
+    // GPU timeline: a GPU timestamp right before and after every ExecuteCommandLists on every native direct/compute
+    // queue (the game's, DLSS-G's, ours), from delay_s on for secs, written to a CSV in the game's folder
+    static void yg_gpu_timeline(double delay_s, double secs);
+    static std::string yg_gpu_timeline_status();
+
     static void hook_streamline(HMODULE dlssg_module = nullptr);
 
 protected:
@@ -122,9 +162,12 @@ protected:
     bool m_is_phase_1{ true };
     bool m_inside_present{false};
     bool m_ignore_next_present{false};
+    UINT m_last_sync_interval{0};
+    UINT m_last_present_flags{0};
 
     std::unique_ptr<PointerHook> m_present_hook{};
     std::unique_ptr<VtableHook> m_swapchain_hook{};
+    static inline std::atomic<SwapRedirect*> s_swap_redirect{nullptr};
 
     struct Streamline {
         static void* link_swapchain_to_cmd_queue(void* rcx, void* rdx, void* r8, void* r9);
@@ -149,6 +192,10 @@ protected:
     
     static HRESULT WINAPI present(IDXGISwapChain3* swap_chain, uint64_t sync_interval, uint64_t flags, void* r9);
     static HRESULT WINAPI resize_buffers(IDXGISwapChain3* swap_chain, UINT buffer_count, UINT width, UINT height, DXGI_FORMAT new_format, UINT swap_chain_flags);
+    static HRESULT WINAPI get_buffer(IDXGISwapChain3* swap_chain, UINT index, REFIID riid, void** out);
+    static UINT WINAPI get_current_back_buffer_index(IDXGISwapChain3* swap_chain);
+    static HRESULT WINAPI resize_buffers1(IDXGISwapChain3* swap_chain, UINT buffer_count, UINT width, UINT height, DXGI_FORMAT format,
+                                          UINT swap_chain_flags, const UINT* node_masks, IUnknown* const* present_queues);
     static HRESULT WINAPI resize_target(IDXGISwapChain3* swap_chain, const DXGI_MODE_DESC* new_target_parameters);
     static HRESULT WINAPI create_swapchain(IDXGIFactory4* factory, IUnknown* device, HWND hwnd, const DXGI_SWAP_CHAIN_DESC* desc, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* p_fullscreen_desc, IDXGIOutput* p_restrict_to_output, IDXGISwapChain** swap_chain);
 };
