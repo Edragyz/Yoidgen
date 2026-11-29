@@ -85,7 +85,7 @@ private:
     std::unique_ptr<Gpu> m_gpu;
     struct Recorder;
     std::unique_ptr<Recorder> m_rec;
-    char m_rec_root[260]{"F:/yoidgen_rec"};
+    char m_rec_root[260]{"yoidgen_rec"};   // relative to the game folder, or a full path (Yoidgen_RecRoot)
     float m_rec_seconds{5.f};
     int m_rec_every{1};
     double m_rec_t0{0};
@@ -194,7 +194,7 @@ private:
     int m_early_k{0};               // generated frame whose heal was made early (0 = none)
     uint64_t m_early_done{0}, m_early_used{0};
     float m_nn_strength{1.f};
-    char m_nn_dir[260]{"F:/yoidgen_rec/model"};
+    char m_nn_dir[260]{"yoidgen_rec/model"};
     std::string m_nn_status;
     // learned judge (train_tools/train_judge.py): per 8x8 block, does the history filling the gaps show the wrong
     // surface? Where it says so (above the threshold), those pixels get the fill from the gap's own edges instead.
@@ -202,7 +202,7 @@ private:
     bool m_judge_on{false};
     bool m_judge_reload{true};
     float m_judge_threshold{0.5f};
-    char m_judge_dir[260]{"F:/yoidgen_rec/judge_model120"};
+    char m_judge_dir[260]{"yoidgen_rec/judge_model120"};
     std::string m_judge_status;
     // GPU queue priority test (panel button, own thread): one compute job on new queues of each priority under the game's load
     bool m_sl_gate{true};           // hold the game's next present until our generated frames are queued
@@ -400,7 +400,7 @@ private:
     int m_train_max{200};
     int m_train_count{0};
     double m_train_last{0};
-    char m_train_dir[260]{"F:/yoidgen_rec/train"};   // the recordings drive (the game drive is nearly full)
+    char m_train_dir[260]{"yoidgen_rec/train"};   // relative to the game folder, or a full path
     std::string m_last_dump_dir;                // last real frame, kept (with its snapshot) for the generated frames
     uint64_t m_pt_warped{0}, m_pt_plain{0}, m_pt_snap_busy{0};
     double m_pt_age_ms{0};              // game input sample -> our Present

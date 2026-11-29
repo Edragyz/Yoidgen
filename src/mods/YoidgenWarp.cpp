@@ -4690,6 +4690,7 @@ void YoidgenWarp::load_settings(const utility::Config& cfg) {
     if (auto v = cfg.get<bool>("Yoidgen_RealAfterDone")) m_real_after_done = *v;
     if (auto v = cfg.get<bool>("Yoidgen_NN")) m_nn_on = *v;
     if (auto v = cfg.get<std::string>("Yoidgen_NNDir"); v && !v->empty()) std::snprintf(m_nn_dir, sizeof(m_nn_dir), "%s", v->c_str());
+    if (auto v = cfg.get<std::string>("Yoidgen_RecRoot"); v && !v->empty()) std::snprintf(m_rec_root, sizeof(m_rec_root), "%s", v->c_str());
     if (auto v = cfg.get<bool>("Yoidgen_Judge")) m_judge_on = *v;
     if (auto v = cfg.get<std::string>("Yoidgen_JudgeDir"); v && !v->empty()) std::snprintf(m_judge_dir, sizeof(m_judge_dir), "%s", v->c_str());
     if (auto v = cfg.get<float>("Yoidgen_JudgeThreshold")) m_judge_threshold = *v;
@@ -4831,6 +4832,7 @@ void YoidgenWarp::on_config_save(utility::Config& cfg) {
     cfg.set<bool>("Yoidgen_RealAfterDone", m_real_after_done);
     cfg.set<bool>("Yoidgen_NN", m_nn_on);
     cfg.set<std::string>("Yoidgen_NNDir", std::string(m_nn_dir));
+    cfg.set<std::string>("Yoidgen_RecRoot", std::string(m_rec_root));
     cfg.set<bool>("Yoidgen_Judge", m_judge_on);
     cfg.set<std::string>("Yoidgen_JudgeDir", std::string(m_judge_dir));
     cfg.set<float>("Yoidgen_JudgeThreshold", m_judge_threshold);
@@ -9483,7 +9485,7 @@ void YoidgenWarp::on_draw_ui() {
     }
     ImGui::SameLine();
     ImGui::TextWrapped("warps the previous real frame to this frame's camera and saves it next to the game's frame (present thread only)");
-    ImGui::InputText("Recording folder", m_rec_root, sizeof(m_rec_root));
+    ImGui::InputText("Recording folder (relative to the game folder, or a full path)", m_rec_root, sizeof(m_rec_root));
     ImGui::SliderFloat("Recording length (s)", &m_rec_seconds, 1.f, 20.f, "%.0f");
     ImGui::SliderInt("Save an image every N frames", &m_rec_every, 1, 8);
     if (ImGui::Button(m_rec ? "Stop recording" : "Record")) {

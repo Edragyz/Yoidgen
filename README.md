@@ -16,7 +16,7 @@ Frame generation usually waits for two finished frames and fills in the frame be
 ## Install
 
 1. Download the latest release.
-2. Copy `dinput8.dll` and the three `yoidgen_shaders*.bin` files into the game folder, next to `re9.exe`.
+2. Copy `dinput8.dll` and all the `yoidgen_*` files into the game folder, next to `re9.exe`.
    This `dinput8.dll` **is** REFramework, with Yoidgen added. It replaces any REFramework you already have.
 3. Start the game and turn **DLSS Frame Generation on** in its graphics settings. Yoidgen holds it off while Yoidgen runs, and gives it back when you switch Yoidgen off.
 
