@@ -3930,24 +3930,25 @@ void heal_apply_ti_cs(uint3 gid : SV_GroupID, uint3 gt : SV_GroupThreadID)   // 
 }
 
 // Latency readout (2026-11-24): "A nnn.n" (actions) and "C nnn.n" (camera) in ms, top left, from LatchParams 62 / 63.
-static const uint kLatGlyph[14] = { 0x7B6Fu, 0x2C97u, 0x73E7u, 0x73CFu, 0x5BC9u, 0x79CFu, 0x79EFu, 0x7249u, 0x7BEFu, 0x7BCFu, 0x0002u, 0x2BEDu, 0x7927u, 0x0000u };   // 0-9 . A C blank, 3x5
+static const uint kLatGlyph[15] = { 0x7B6Fu, 0x2C97u, 0x73E7u, 0x73CFu, 0x5BC9u, 0x79CFu, 0x79EFu, 0x7249u, 0x7BEFu, 0x7BCFu, 0x0002u, 0x2BEDu, 0x7927u, 0x0000u, 0x5FEDu };   // 0-9 . A C blank M, 3x5
 float4 lat_overlay(uint2 id, float4 o)
 {
     const uint S = max(2u, g_out_size.y / 360u);
     const uint2 org = uint2(4u * S, 4u * S);
-    const uint2 box = uint2(30u * S, 14u * S);   // 7 characters of 4 px, 2 lines of 6 px, 1 px around
+    const uint2 box = uint2(30u * S, 20u * S);   // 7 characters of 4 px, 3 lines of 6 px, 1 px around (M: port_lat_move_edit.py)
     if (any(id < org) || any(id >= org + box)) return o;
-    const float act = lpf(62), cam_s = lpf(63), cam = abs(cam_s);   // (camera < 0: late warp on, but the last real frame was not warped)
+    const float act = lpf(62), cam_s = lpf(63), cam = abs(cam_s), mv = lpf(39);   // (39: movement -> shown)   // (camera < 0: late warp on, but the last real frame was not warped)
     if (!(act > 0.0)) return o;
     const uint2 q = id - org;
     float4 bg = encode_vis(float3(0.015, 0.015, 0.015));
     if (any(q < S)) return bg;
     const uint2 fp = (q - S) / S;
     const uint2 cell = uint2(fp.x / 4u, fp.y / 6u), sub = uint2(fp.x % 4u, fp.y % 6u);
-    if (cell.x > 6u || cell.y > 1u || sub.x > 2u || sub.y > 4u) return bg;
-    const uint t = uint(clamp(cell.y == 0u ? act : cam, 0.0, 999.9) * 10.0 + 0.5);
+    if (cell.x > 6u || cell.y > 2u || sub.x > 2u || sub.y > 4u) return bg;
+    if (cell.y == 2u && !(mv > 0.0)) return bg;
+    const uint t = uint(clamp(cell.y == 0u ? act : cell.y == 1u ? cam : mv, 0.0, 999.9) * 10.0 + 0.5);
     uint gl = 13u;
-    if (cell.x == 0u) gl = cell.y == 0u ? 11u : 12u;
+    if (cell.x == 0u) gl = cell.y == 0u ? 11u : cell.y == 1u ? 12u : 14u;
     else if (cell.x == 2u) gl = t >= 1000u ? (t / 1000u) % 10u : 13u;
     else if (cell.x == 3u) gl = t >= 100u ? (t / 100u) % 10u : 13u;
     else if (cell.x == 4u) gl = (t / 10u) % 10u;
@@ -3955,7 +3956,7 @@ float4 lat_overlay(uint2 id, float4 o)
     else if (cell.x == 6u) gl = t % 10u;
     const uint bit = (kLatGlyph[gl] >> ((4u - sub.y) * 3u + (2u - sub.x))) & 1u;
     if (bit == 0u) return bg;
-    return encode_vis(cell.y == 0u ? float3(1.0, 1.0, 1.0) : (cam_s < 0.0 ? float3(1.0, 0.45, 0.1) : float3(0.35, 1.0, 0.45)));
+    return encode_vis(cell.y == 0u ? float3(1.0, 1.0, 1.0) : cell.y == 2u ? float3(0.45, 0.75, 1.0) : (cam_s < 0.0 ? float3(1.0, 0.45, 0.1) : float3(0.35, 1.0, 0.45)));
 }
 [numthreads(8, 8, 1)]
 void compose_cs(uint2 id : SV_DispatchThreadID)
@@ -6489,6 +6490,7 @@ bool YoidgenWarp::submit(const yoidgen_sl::FrameInputs& in, bool real, bool writ
                 const double tl = double(cpu0) / double(qf.QuadPart) + (double((int64_t)(g.ts_ptr[s * 2] - gpu0)) / double(freq));
                 const double shown = (std::max)(t, g.slot_call_time[s] + (g.slot_real[s] ? 0.0 : gen_lead_s()));
                 const double cam = (shown - tl) * 1000.0;
+                lat_event(tl, shown);   // readout M
                 if (cam > 0.0 && cam < 100.0) {
                     double& v = g.slot_real[s] ? m_lat_cam_real_ms : m_lat_cam_gen_ms;
                     v = v <= 0.0 ? cam : v * 0.9 + cam * 0.1;
@@ -6587,6 +6589,8 @@ bool YoidgenWarp::submit(const yoidgen_sl::FrameInputs& in, bool real, bool writ
             m_lat_shown[1] = std::abs(ov[1]);
         }
         memcpy(g.lp_ptr + size_t(s) * Gpu::kLatchParams + 62 * 4, ov, sizeof(ov));
+        const float mv = m_lat_overlay ? (float)lat_move_ms() : 0.f;   // 39 (free since the off-axis margin went): movement -> shown
+        memcpy(g.lp_ptr + size_t(s) * Gpu::kLatchParams + 39 * 4, &mv, sizeof(mv));
     }
     uav(0, g.out);
     uav(1, g.key);
@@ -8053,6 +8057,40 @@ void YoidgenWarp::note_game_hold(double s) {   // with m_gpu_mtx held
     if (t - m_hold_t > 1.0) { m_hold_max_shown = m_hold_max; m_hold_max = 0.0; m_hold_t = t; }
 }
 
+void YoidgenWarp::lat_event(double t_sample, double t_shown) {   // readout M (port_lat_move_edit.py)
+    if (!m_lat_overlay || t_sample <= 0.0 || t_shown <= t_sample || t_shown - t_sample > 0.3) return;
+    std::scoped_lock _{m_lat_mtx};
+    m_lat_ev.emplace_back(t_sample, t_shown);
+    while (!m_lat_ev.empty() && (m_lat_ev.size() > 4096 || t_sample - m_lat_ev.front().first > 3.0)) m_lat_ev.pop_front();
+}
+// a movement -> the first frame that sampled it, shown; averaged over when the movement happens (last 2 s, every 0.25 s)
+double YoidgenWarp::lat_move_ms() {
+    const double tn = yoidgen_sl::now_seconds();
+    if (tn - m_lat_move_calc_t < 0.25) return m_lat_move_ms;
+    m_lat_move_calc_t = tn;
+    std::vector<std::pair<double, double>> v;
+    {
+        std::scoped_lock _{m_lat_mtx};
+        for (const auto& e : m_lat_ev) if (tn - e.first < 2.0) v.push_back(e);
+    }
+    std::sort(v.begin(), v.end());
+    // one entry per sample (frames sharing a sample: the first shown), samples strictly later than the previous
+    std::vector<std::pair<double, double>> s;
+    for (const auto& e : v) {
+        if (!s.empty() && e.first - s.back().first < 0.0002) { s.back().second = (std::min)(s.back().second, e.second); continue; }
+        s.push_back(e);
+    }
+    double num = 0.0, den = 0.0;
+    for (size_t i = 1; i < s.size(); ++i) {
+        const double gap = s[i].first - s[i - 1].first, age = s[i].second - s[i].first;
+        if (gap <= 0.0 || gap > 0.1) continue;   // (a pause or the menu: not a frame gap)
+        num += gap * gap * 0.5 + gap * age;
+        den += gap;
+    }
+    m_lat_move_ms = den > 0.05 ? num / den * 1000.0 : 0.0;
+    return m_lat_move_ms;
+}
+
 void YoidgenWarp::rx_tick() {   // Reflex A/B (port_reflex_ab_edit.py): a 10 s measurement ends
     if (m_rx_until <= 0.0 || yoidgen_sl::now_seconds() < m_rx_until) return;
     std::vector<double> v;
@@ -8958,6 +8996,7 @@ bool YoidgenWarp::present_generated(int k, int mult, ID3D12Resource* real_bb) {
         if (even_gen && yoidgen_present::flip_meter() == 2)   // metered: shown at its slot, not at Present + lead
             shown = (std::max)(shown, m_even_t + m_even_age_used_ms * 0.001 + double(fwd) * m_in_interval);
         const double cam = (shown - t_in) * 1000.0;
+        lat_event(t_in, shown);   // readout M
         if (cam > 0.0 && cam < 300.0) {
             m_lat_cam_gen_ms = tn - m_lat_cam_gen_t < 1.0 && m_lat_cam_gen_ms > 0.0 ? m_lat_cam_gen_ms * 0.9 + cam * 0.1 : cam;
             m_lat_cam_gen_t = tn;
@@ -9084,6 +9123,7 @@ void YoidgenWarp::after_present(uint32_t slot, double t_present) {
                 while (!m_rx_age.empty() && t_present - m_rx_age.front().first > 15.0) m_rx_age.pop_front();
             }
             m_pt_age_t = t_present;
+            lat_event(m_even_ok && m_even_frame == f.in.frame ? m_even_t : f.in.input_time, t_present);   // readout M (port_lat_move_edit.py)
             if (m_even_ok && m_even_frame == f.in.frame) {   // even input age: shown - the mouse sample this frame used
                 const double cam = (t_present - m_even_t) * 1000.0;
                 if (cam > 0.0 && cam < 100.0) {
@@ -9374,9 +9414,10 @@ void YoidgenWarp::on_draw_ui() {
         if (p.pad_index >= 0) ImGui::TextDisabled("pad %d, %llu updates", p.pad_index, (unsigned long long)p.pad_events);
         else ImGui::TextDisabled("no controller");
     }
-    ImGui::Checkbox("Latency readout on the frames (top left): A = game's input sample -> our Present, C = newest input in a frame -> frame shown (average over real + generated); ms", &m_lat_overlay);
+    ImGui::Checkbox("Latency readout on the frames (top left): A = game's input sample -> our Present, C = newest input in a frame -> frame shown (average over real + generated), M = a movement -> the first frame showing it (average; includes the wait for a frame to sample the mouse); ms", &m_lat_overlay);
     if (m_lat_overlay) {
         ImGui::TextDisabled("  now: actions %.1f ms, camera %.1f ms (without the mouse, the display, and the wait for the game's next input sample)", m_lat_shown[0], m_lat_shown[1]);
+        ImGui::TextDisabled("  movement -> screen %.1f ms (M: the wait for the next frame that samples the mouse + that frame's age; without the mouse and the display)", m_lat_move_ms);
         const double tn = now_s();
         ImGui::TextDisabled("  camera by kind of frame: real %.1f ms (measured %.0f s ago), generated %.1f ms (%.0f s ago)  - equal = even steps; they stop updating while this menu is open",
                             m_lat_cam_real_ms, m_lat_cam_real_t > 0.0 ? tn - m_lat_cam_real_t : -1.0, m_lat_cam_gen_ms, m_lat_cam_gen_t > 0.0 ? tn - m_lat_cam_gen_t : -1.0);

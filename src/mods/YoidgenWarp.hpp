@@ -413,6 +413,12 @@ private:
     double m_rx_from{0.0}, m_rx_until{0.0};
     std::string m_rx_last;
     void rx_tick();
+    // latency readout M (port_lat_move_edit.py): (newest input sample, shown) per shown frame, last 3 s
+    std::mutex m_lat_mtx;
+    std::deque<std::pair<double, double>> m_lat_ev;
+    double m_lat_move_ms{0.0}, m_lat_move_calc_t{0.0};
+    void lat_event(double t_sample, double t_shown);
+    double lat_move_ms();
     uint64_t m_pt_age_n{0};
     bool m_display_pacing{false};   // in-thread experiment: costs the game frame rate (see notes)
     double m_real_lag{0};             // seconds from handing a real frame to Present until its GPU work is done
