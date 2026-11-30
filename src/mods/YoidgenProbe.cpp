@@ -898,9 +898,27 @@ local ys_scope, ys_dots, ys_dot, ys_hooked = nil, {}, 0, false
 -- the game's scope replaced (port_scope_replace_edit.py): while it is up its filter is made neutral right after the game set
 -- it (circles pushed off screen, no reticle, no blur, no 2x lens image - the zoom is rendered by Yoidgen instead)
 local ys_neutral, ys_lens = false, 0
+-- (port_scope_transition_edit.py) mode bit 2: the scope's post-effect manual layer off while Yoidgen replaces the scope,
+-- raise / lower included; every object switched off is switched back on at its first update with the scope up after that
+local ys_pe = {}
+local function scope_layer(s, vis)
+    if ((yoidgen_scope_replace() or 0) & 2) ~= 0 then
+        pcall(function() s:call("setEnablePostEffectManualLayer", false) end)
+        ys_pe[s:get_address()] = s
+    elseif vis == 1 and next(ys_pe) ~= nil then
+        for a, o in pairs(ys_pe) do
+            pcall(function() o:call("setEnablePostEffectManualLayer", true) end)
+            ys_pe[a] = nil
+        end
+    end
+end
+local ys_tail = 0   -- (port_scope_tail_hud_edit.py) scope updates left to keep it neutral after it was last visible
 local function scope_hide(s, vis)
     ys_neutral = false
-    if vis ~= 1 or (yoidgen_scope_replace() or 0) == 0 then return end
+    if (yoidgen_scope_replace() or 0) == 0 then ys_tail = 0; return end
+    -- raise: the controller is active before the scope counts as visible; lower: visible drops while it still fades out
+    if vis == 1 then ys_tail = 90 elseif ys_tail > 0 then ys_tail = ys_tail - 1 end
+    if vis ~= 1 and ys_tail == 0 and fld(s, "_IsActive", false) ~= true then return end
     local cf = fld(s, "_ScopeCustomFilter", nil)
     if cf == nil then return end
     pcall(function() cf:call("set_ScopeScale", 50.0) end)
@@ -949,6 +967,7 @@ pcall(function()
             if ys_scope ~= nil then
                 local vis, p = scope_read(ys_scope)
                 pcall(scope_hide, ys_scope, vis)
+                pcall(scope_layer, ys_scope, vis)
                 ys_hooked = true
                 yoidgen_sight_ctx(vis, ys_dot, p)
             end

@@ -226,10 +226,12 @@ public:
     void before_sl_present() override {
         if (!m_live || !m_sl_gate || !m_wait_gpu) return;
         auto* const h = m_handler.load();
-        if (h == nullptr || h->generated_frames() <= 0) return;
+        // late warp only too (port_lw_gate_edit.py): without the hold the game's wait for its next frame was queued ahead
+        // of this frame's warp + present, and every real frame waited for the next one to render (13 ms instead of 6.5)
+        if (h == nullptr || m_passthrough.load()) return;
         std::unique_lock lk{m_mutex};
         if (!m_live || m_draining) return;
-        if (m_jobs_finished >= m_jobs_pushed) {   // arrived after the generated frame: no hold
+        if (m_jobs_finished >= m_jobs_pushed) {   // arrived after the present thread's work: no hold
             m_stats.sl_gate_recent_ms *= 0.9;
             return;
         }

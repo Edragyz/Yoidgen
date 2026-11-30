@@ -241,6 +241,7 @@ private:
     bool m_dot_auto{true};                 // dot sight aimed (game state): window follows the gun, dot held (port_scope_sight_edit.py)
     bool m_scope_auto{true};               // scope up (game state): no overscan margin
     bool m_dot_now{false}, m_scope_now{false};
+    bool m_scope_layer_off{true};          // scope replaced: the game's scope post-effect layer off, raise / lower too (port_scope_transition_edit.py)
     bool m_scope_replace{true};            // scope up: the game's scope off, zoom in the projection, a fixed ring + dot (port_scope_replace_edit.py)
     float m_scope_ring_r{0.55f};           // the ring's radius, of the height (user: 0.55 fits both scopes)
     bool m_scope_ring_now{false};
@@ -325,6 +326,7 @@ private:
     bool m_auto_resize{false};       // switch the armed present thread on by itself: Alt+Enter twice (Yoidgen_AutoResize)
     double m_ar_first{0.0}, m_ar_t{0.0}, m_ar_next{0.0};   // ... first seen armed, last press, next attempt (s)
     int m_ar_step{0}, m_ar_tries{0};
+    bool m_ar_third{false};          // ... a third press was made (live in windowed -> borderless; port_lw_reflex_resize_edit.py)
     uint64_t m_ar_mode0{0};          // ... the window mode before the first press (see the auto resize block)
     std::string m_ar_status{};
     bool m_dlssg_hold{false}, m_dlssg_hold_prev{false};   // diagnostics: DLSS-G held off while Yoidgen is off too (not saved)      // hardware flip metering refused (not RTX 50): software pacing for the session             // ... our flip metering mode, given back when Yoidgen comes on again
@@ -404,6 +406,13 @@ private:
     std::string m_last_dump_dir;                // last real frame, kept (with its snapshot) for the generated frames
     uint64_t m_pt_warped{0}, m_pt_plain{0}, m_pt_snap_busy{0};
     double m_pt_age_ms{0};              // game input sample -> our Present
+    // Reflex A/B (port_reflex_ab_edit.py): diagnostics only, not saved
+    bool m_rx_keep{false};              // test: the game's Reflex stays on during frame generation
+    std::mutex m_rx_mtx;
+    std::deque<std::pair<double, double>> m_rx_age;   // (present time, game input sample -> real frame presented ms), last 15 s
+    double m_rx_from{0.0}, m_rx_until{0.0};
+    std::string m_rx_last;
+    void rx_tick();
     uint64_t m_pt_age_n{0};
     bool m_display_pacing{false};   // in-thread experiment: costs the game frame rate (see notes)
     double m_real_lag{0};             // seconds from handing a real frame to Present until its GPU work is done

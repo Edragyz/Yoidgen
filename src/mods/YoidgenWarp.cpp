@@ -3076,6 +3076,15 @@ float4 recompose(uint2 p, float3 warped)
     float a = t_ui[p].a;
     float4 hud = t_hud[p];
     float4 fin = t_game[p];
+    if ((g_hdr & 4096u) != 0)   // the scope ring (port_scope_tail_hud_edit.py): the UI's own light, the world's precision leak dropped
+    {
+        const bool pq = (g_hdr & 1u) != 0;
+        const float3 fl = pq ? pq_to_linear(fin.rgb) : pow(saturate(fin.rgb), 2.2);
+        const float3 hl = pq ? pq_to_linear(hud.rgb) : pow(saturate(hud.rgb), 2.2);
+        const float3 wl = pq ? pq_to_linear(warped) : pow(saturate(warped), 2.2);
+        const float3 lin = max(fl - hl * (1.0 - a) - hl * 0.02, 0.0) + wl * (1.0 - a);
+        return float4(pq ? linear_to_pq(lin) : pow(saturate(lin), 1.0 / 2.2), fin.a);
+    }
     if ((g_hdr & 1u) != 0)
     {
         float3 lin = pq_to_linear(fin.rgb) + (pq_to_linear(warped) - pq_to_linear(hud.rgb)) * (1.0 - a);
@@ -4532,6 +4541,7 @@ Yoidgen_ResolveLean=true
 Yoidgen_RiseFlashOnly=true
 Yoidgen_SLGate=true
 Yoidgen_ScopeAuto=true
+Yoidgen_ScopeLayerOff=true
 Yoidgen_ScopeLensK=1.050000
 Yoidgen_ScopeReplace=true
 Yoidgen_ScopeRingR2=0.550000
@@ -4623,6 +4633,7 @@ void YoidgenWarp::load_settings(const utility::Config& cfg) {
     if (auto v = cfg.get<bool>("Yoidgen_DotAuto")) m_dot_auto = *v;
     if (auto v = cfg.get<bool>("Yoidgen_ScopeAuto")) m_scope_auto = *v;
     if (auto v = cfg.get<bool>("Yoidgen_ScopeReplace")) m_scope_replace = *v;
+    if (auto v = cfg.get<bool>("Yoidgen_ScopeLayerOff")) m_scope_layer_off = *v;
     if (auto v = cfg.get<float>("Yoidgen_ScopeRingR2")) m_scope_ring_r = *v;   // (renamed: 0.55 default)
     if (auto v = cfg.get<bool>("Yoidgen_WheelFix")) m_wheel_fix = *v;
     if (auto v = cfg.get<float>("Yoidgen_ScopeLensK")) m_scope_lens_k = *v;
@@ -4766,6 +4777,7 @@ void YoidgenWarp::on_config_save(utility::Config& cfg) {
     cfg.set<bool>("Yoidgen_DotAuto", m_dot_auto);
     cfg.set<bool>("Yoidgen_ScopeAuto", m_scope_auto);
     cfg.set<bool>("Yoidgen_ScopeReplace", m_scope_replace);
+    cfg.set<bool>("Yoidgen_ScopeLayerOff", m_scope_layer_off);
     cfg.set<float>("Yoidgen_ScopeRingR2", m_scope_ring_r);
     cfg.set<bool>("Yoidgen_WheelFix", m_wheel_fix);
     cfg.set<float>("Yoidgen_ScopeLensK", m_scope_lens_k);
@@ -7730,7 +7742,7 @@ float YoidgenWarp::overscan_factor() const {
 // Game thread, once per game frame (on_present): the factor for the next frame the game renders.
 void YoidgenWarp::update_view_overscan() {
     {   // the game's scope replaced (port_scope_replace_edit.py)
-        yoidgen_sl::set_scope_replace(m_enabled && m_scope_replace ? 1 : 0);
+        yoidgen_sl::set_scope_replace(m_enabled && m_scope_replace ? (1 | (m_scope_layer_off ? 2 : 0)) : 0);   // 2: layer off (port_scope_transition_edit.py)
         const bool up = m_enabled && m_scope_replace && yoidgen_sl::scope_visible();
         const float ls = up ? yoidgen_sl::scope_lens_scale() : 0.f;
         m_scope_zoom = ls > 0.1f ? std::clamp(ls * m_scope_lens_k, 1.f, 8.f) : 1.f;
@@ -8041,9 +8053,35 @@ void YoidgenWarp::note_game_hold(double s) {   // with m_gpu_mtx held
     if (t - m_hold_t > 1.0) { m_hold_max_shown = m_hold_max; m_hold_max = 0.0; m_hold_t = t; }
 }
 
+void YoidgenWarp::rx_tick() {   // Reflex A/B (port_reflex_ab_edit.py): a 10 s measurement ends
+    if (m_rx_until <= 0.0 || yoidgen_sl::now_seconds() < m_rx_until) return;
+    std::vector<double> v;
+    {
+        std::scoped_lock _{m_rx_mtx};
+        for (const auto& [t, a] : m_rx_age) if (t >= m_rx_from && t <= m_rx_until) v.push_back(a);
+    }
+    const double span = m_rx_until - m_rx_from;
+    double gpu = -1.0, gspan = 0.0;
+    yoidgen_sl::gpu_util_avg(m_rx_from, gpu, gspan);
+    m_rx_from = m_rx_until = 0.0;
+    if (v.size() < 10) { m_rx_last = "too few real frames (is Yoidgen on and the present thread live?)"; return; }
+    std::sort(v.begin(), v.end());
+    double sum = 0.0;
+    for (double a : v) sum += a;
+    const auto rx = yoidgen_sl::reflex_info();
+    static const char* rmodes[] = {"off", "on", "on+boost"};
+    char b[400];
+    snprintf(b, sizeof(b), "mode %d, generation %s x%d, game %.1f fps, GPU %.0f %%, Reflex: game set %s, Yoidgen %s | input sample -> real frame presented: mean %.2f, median %.2f, p95 %.2f, max %.2f ms (%zu frames)",
+             mode_now(), m_fg ? "on" : "off", m_fg ? m_fg_mult : 1, v.size() / span, gpu, rx.mode < 3 ? rmodes[rx.mode] : "?",
+             m_reflex_auto_off ? "switched it off" : "left it as set", sum / v.size(), v[v.size() / 2], v[(v.size() * 95) / 100], v.back(), v.size());
+    m_rx_last = b;
+    spdlog::info("[Yoidgen] Reflex A/B: {}", m_rx_last);
+}
+
 void YoidgenWarp::on_present() {
     std::scoped_lock gpu_lock{m_gpu_mtx};
     update_view_overscan();
+    rx_tick();
     struct HoldTimer {
         YoidgenWarp* w;
         double t0;
@@ -8142,9 +8180,10 @@ void YoidgenWarp::on_present() {
     // Reflex's low-latency pacing slows the game (60 -> ~51 fps) when it sees the generated frames' presents
     {
         const bool gen_active = m_enabled && yoidgen_present::live() && m_fg;
-        // also while collecting training samples without generated frames: Reflex held the game near 90 fps with the GPU
-        // at 60% (tabbed in; 120 when tabbed out)
-        m_reflex_auto_off = m_reflex_off_with_fg && (gen_active || (m_train && m_enabled));
+        // also without generated frames: Reflex held the game near 90 fps with the GPU at 60% (training samples; late
+        // warp only, PresentMon 261129-234106: 13 ms cadence, GPU busy 7.1 ms + waiting 6 ms) - whenever our thread
+        // presents the game's frames (port_lw_reflex_resize_edit.py)
+        m_reflex_auto_off = m_reflex_off_with_fg && ((m_enabled && yoidgen_present::live()) || (m_train && m_enabled));
         const int mode = m_reflex_auto_off ? 0 : m_test_reflex_mode - 1;
         yoidgen_sl::set_reflex_override(mode, m_test_reflex_limit == 1 ? 0 : -1);   // no-op unless it changed
 
@@ -8163,7 +8202,8 @@ void YoidgenWarp::on_present() {
         m_test_reflex_mode = m_test_reflex_limit = 0;
         m_even_pacing = m_real_after_done = m_refresh_guard = true;
         // one schedule (A/B on 2026-11-10: with front edge on, the other switches made no measurable difference)
-        m_limiter_on = m_sl_gate = m_flip_first = m_anchor_beat = m_beat_creep = m_reflex_off_with_fg = m_front_edge = true;
+        m_limiter_on = m_sl_gate = m_flip_first = m_anchor_beat = m_beat_creep = m_front_edge = true;
+        m_reflex_off_with_fg = !(m_diag && m_rx_keep);   // (Reflex A/B test: port_reflex_ab_edit.py)
         m_limiter_follow = false;
         m_gpu_hold_ms = 0.f;      // (holding the game's GPU work around the flip measured worse: 10.4% vs 3.2% at 2 ms)
         m_fe_target_ms = 0.4f;    // front edge as measured in the A/B (0.4 / 0.6 / 1.0 made no difference)
@@ -8249,7 +8289,8 @@ void YoidgenWarp::on_present() {
                     return uint64_t((st & WS_CAPTION) == WS_CAPTION) | (uint64_t(covers) << 1) |
                            (uint64_t(uint32_t(cr.right - cr.left) & 0xFFFFu) << 8) | (uint64_t(uint32_t(cr.bottom - cr.top) & 0xFFFFu) << 24);
                 };
-                // steps: 0 waiting, 1 first press held, 2 settling, 3 second press held, 4 settling -> back to 0
+                auto borderless = [](uint64_t m) { return (m & 1u) == 0 && (m & 2u) != 0; };   // no title bar, covers its monitor
+                // steps: 0 waiting, 1 first press held, 2 settling, 3 second (or third) press held, 4 settling -> back to 0
                 if (m_ar_step == 0 && m_ar_tries < 2 && focused && !yoidgen_present::live() && now - m_ar_first > 10.0 && now >= m_ar_next) {
                     m_ar_mode0 = window_mode();
                     keys(true);
@@ -8262,9 +8303,9 @@ void YoidgenWarp::on_present() {
                     m_ar_step = 2;
                     m_ar_t = now;
                 } else if (m_ar_step == 2 && now - m_ar_t > 1.5) {
-                    if (yoidgen_present::live() && window_mode() == m_ar_mode0) {
-                        m_ar_step = 0;   // running, window mode as before: one press was enough
-                        m_ar_status = "switched on with one Alt+Enter (window mode as before)";
+                    if (yoidgen_present::live() && borderless(window_mode())) {
+                        m_ar_step = 0;   // running in borderless: one press was enough
+                        m_ar_status = "switched on with one Alt+Enter (borderless)";
                     } else if (focused) {   // the mode changed (or still not running): the second press puts it back
                         keys(true);
                         m_ar_step = 3;
@@ -8274,11 +8315,15 @@ void YoidgenWarp::on_present() {
                     keys(false);
                     m_ar_step = 4;
                     m_ar_t = now;
+                } else if (m_ar_step == 4 && now - m_ar_t > 1.5 && yoidgen_present::live() && !borderless(window_mode()) && !m_ar_third && focused) {
+                    m_ar_third = true;   // live, but windowed (the game had started windowed): one more press to borderless
+                    keys(true);
+                    m_ar_step = 3;
+                    m_ar_t = now;
                 } else if (m_ar_step == 4 && now - m_ar_t > 1.5) {
                     m_ar_step = 0;
                     m_ar_next = now + 6.0;
-                    const bool same = window_mode() == m_ar_mode0;
-                    if (yoidgen_present::live()) m_ar_status = same ? "switched on with two Alt+Enters (window mode as before)" : "switched on, but the window mode differs from before";
+                    if (yoidgen_present::live()) m_ar_status = borderless(window_mode()) ? (m_ar_third ? "switched on with three Alt+Enters (borderless)" : "switched on with two Alt+Enters (borderless)") : "switched on, but still windowed";
                     else m_ar_status = m_ar_tries < 2 ? "Alt+Enter twice: not switched yet, one more try" : "Alt+Enter twice, twice: switch by hand (the game may ignore it)";
                 } else if (m_ar_step == 0 && m_ar_tries == 0) {
                     m_ar_status = focused ? "starts " + std::to_string(int((std::max)(0.0, 10.0 - (now - m_ar_first)) + 0.99)) + " s after the game started"
@@ -9033,6 +9078,11 @@ void YoidgenWarp::after_present(uint32_t slot, double t_present) {
         if (age > 0.0 && age < 200.0) {
             m_pt_age_ms = m_pt_age_n == 0 ? age : m_pt_age_ms * 0.95 + age * 0.05;
             ++m_pt_age_n;
+            if (m_diag) {   // Reflex A/B (port_reflex_ab_edit.py)
+                std::scoped_lock _{m_rx_mtx};
+                m_rx_age.emplace_back(t_present, age);
+                while (!m_rx_age.empty() && t_present - m_rx_age.front().first > 15.0) m_rx_age.pop_front();
+            }
             m_pt_age_t = t_present;
             if (m_even_ok && m_even_frame == f.in.frame) {   // even input age: shown - the mouse sample this frame used
                 const double cam = (t_present - m_even_t) * 1000.0;
@@ -9408,6 +9458,7 @@ void YoidgenWarp::on_draw_ui() {
     ImGui::Checkbox("Scope up (the game says so): no overscan margin (fix: the scope looked bigger)", &m_scope_auto);
     ImGui::Text("    now: dot sight %s, scope %s", m_dot_now ? "aimed" : "-", m_scope_now ? "up" : "-");
     ImGui::Checkbox("Scope up: the game's scope replaced - zoom rendered, a fixed ring and a red dot (fix)", &m_scope_replace);
+    ImGui::Checkbox("    also while raising / lowering: the game's scope layer off (fix: the old scope showed in ADS transitions)", &m_scope_layer_off);
     ImGui::SliderFloat("    ring radius (of the screen height)", &m_scope_ring_r, 0.2f, 0.95f, "%.2f");
     ImGui::Text("    now: %s, zoom x%.2f", m_scope_ring_now ? "replaced" : "-", m_scope_zoom.load());
     ImGui::SliderFloat("    lens magnification = the game's x", &m_scope_lens_k, 0.8f, 1.3f, "%.2f");
@@ -9620,6 +9671,14 @@ void YoidgenWarp::on_draw_ui() {
     }
         ImGui::TreePop();
     }
+    if (ImGui::TreeNode("Reflex A/B test")) {   // port_reflex_ab_edit.py
+        ImGui::Checkbox("Keep the game's Reflex on while Yoidgen runs (test; normally Yoidgen switches it off)", &m_rx_keep);
+        ImGui::TextDisabled("  Reflex now: %s", m_reflex_auto_off ? "switched off by Yoidgen" : "as the game set it (graphics menu)");
+        if (m_rx_until > 0.0) ImGui::Text("measuring... %.0f s left (close this menu: generation pauses while it is open)", m_rx_until - yoidgen_sl::now_seconds());
+        else if (ImGui::Button("Measure 10 s (starts in 3 s)")) { m_rx_from = yoidgen_sl::now_seconds() + 3.0; m_rx_until = m_rx_from + 10.0; }
+        if (!m_rx_last.empty()) ImGui::TextWrapped("last: %s", m_rx_last.c_str());
+        ImGui::TreePop();
+    }
     if (ImGui::TreeNode("Present thread and pacing")) {
     {
         if (ImGui::Checkbox("  Wait for the frame's GPU work before presenting", &m_present_wait_gpu))
@@ -9705,8 +9764,8 @@ void YoidgenWarp::on_draw_ui() {
     }
     ImGui::Text("Generated frames: %llu", (unsigned long long)m_generated);
         ImGui::TextWrapped("Fixed pacing values (no controls): limiter, Streamline gate, flip first, anchor beat, beat creep, front edge "
-                           "(target 0.4 ms), even pacing, real frames presented after their warp is done, refresh guard, Reflex off with "
-                           "frame generation - on; present ahead, real-frame GPU spin, GPU hold, two-stage, limiter follow - off. "
+                           "(target 0.4 ms), even pacing, real frames presented after their warp is done, refresh guard, Reflex off while "
+                           "Yoidgen runs - on; present ahead, real-frame GPU spin, GPU hold, two-stage, limiter follow - off. "
                            "Software flip pacing was tuned for 60 fps x2.");
         ImGui::TreePop();
     }
