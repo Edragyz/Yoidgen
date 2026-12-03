@@ -2,7 +2,7 @@
 
 **Input-driven frame extrapolation for RESIDENT EVIL requiem**, built into a fork of [REFramework](https://github.com/praydog/REFramework).
 
-Frame generation usually waits for two finished frames and fills in the frame between them, which adds latency. Yoidgen does the opposite. It takes the newest finished frame and **warps it to your newest mouse or controller input**, so generated frames show where you are looking *now*. Gaps the warp opens are filled from the frame's own history. It can also **late-warp** the game's real frames to newer input just before they are shown, like Nvidia's Reflex 2.
+Frame generation usually waits for two finished frames and fills in the frame between them, which adds latency. Yoidgen does the opposite. It takes the newest finished frame and **warps it to your newest mouse or controller input**, so generated frames show where you are looking *now*. This means game logic and animations are shown ASAP instead of being stuck behind a 1/2 frametime delay like they are with interpolation. For a 60hz input this saves 8.34ms of display-side latency that latewarping cannot recover. Gaps the warp opens are filled from the frame's own history. It can also **late-warp** the game's real frames to newer input just before they are shown, like Nvidia's Reflex 2.
 
 > **Status: beta.** RE9 only. Expect rough edges; [known issues](#known-issues) are listed below.
 
